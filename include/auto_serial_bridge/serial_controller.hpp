@@ -127,14 +127,8 @@ namespace auto_serial_bridge
       return ignore_version_mismatch ? "ignore_mismatch" : "strict";
     }
 
-    inline const char *heartbeat_mode_name(
-        bool enable_heartbeat,
-        bool strict_heartbeat)
+    inline const char *heartbeat_mode_name(bool strict_heartbeat)
     {
-      if (!enable_heartbeat)
-      {
-        return "disabled";
-      }
       return strict_heartbeat ? "strict" : "warn_only";
     }
 
@@ -183,18 +177,22 @@ namespace auto_serial_bridge
     }
 
   private:
+    struct TxRequest;
+
     void get_parameters();
     void publish_ready(bool ready);
     void start_receive();
     void async_send(std::vector<uint8_t> packet_bytes);
-    bool async_send_impl(std::vector<uint8_t> packet_bytes);
+    void async_send_impl(
+        std::vector<uint8_t> packet_bytes,
+        std::function<void(bool)> completion = {});
     void start_next_write();
     void complete_serial_op();
     void notify_serial_ops_drained();
     void handle_write(
         const std::shared_ptr<asio::serial_port> &port,
         uint64_t generation,
-        const std::shared_ptr<std::vector<uint8_t>> &packet_bytes,
+        const std::shared_ptr<TxRequest> &request,
         const asio::error_code &error,
         size_t bytes_transferred);
     void log_mcu_tx(const std::vector<uint8_t> &packet_bytes) const;
@@ -236,10 +234,18 @@ namespace auto_serial_bridge
     // 复用的接收缓冲区。同一时刻只有一个在途读操作（都在 strand 上串行），
     // 析构时会等待所有串口操作 drain，因此生命周期安全。
     std::array<uint8_t, 2048> rx_buffer_{};
-    std::deque<std::shared_ptr<std::vector<uint8_t>>> tx_queue_;
+    struct TxRequest
+    {
+      std::vector<uint8_t> bytes;
+      std::function<void(bool)> completion;
+    };
+    static constexpr size_t MAX_TX_QUEUE_SIZE = 1024;
+    std::deque<std::shared_ptr<TxRequest>> tx_queue_;
     bool tx_write_in_progress_ = false;
     size_t pending_serial_ops_ = 0;
     bool shutdown_requested_ = false;
+    // 析构开始后置位；post_serial 不再接受新任务，避免任务在成员析构期间执行
+    std::atomic<bool> shutting_down_{false};
     std::function<void()> pending_serial_drain_callback_;
 
     PacketHandler packet_handler_;
@@ -255,12 +261,11 @@ namespace auto_serial_bridge
     bool ready_published_ = false;
     bool ready_state_ = false;
 
-    // 心跳跟踪
+    // 心跳跟踪（心跳始终开启，由本节点周期发起）
     uint32_t heartbeat_count_ = 0;
     uint32_t last_heartbeat_tx_count_ = 0;
     std::chrono::steady_clock::time_point heartbeat_ack_wait_started_at_;
     bool awaiting_heartbeat_ack_ = false;
-    bool enable_heartbeat_ = true;
     bool strict_heartbeat_ = true;
     int heartbeat_timeout_ms_ = 3000;
 

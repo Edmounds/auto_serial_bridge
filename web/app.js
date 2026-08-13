@@ -18,6 +18,7 @@
     "reliable_retry_interval_ms",
     "reliable_max_retries",
     "qos_depth",
+    "heartbeat_interval_ms",
     "heartbeat_timeout_ms",
   ];
   const ROS_NUMERIC_KEYS = ["baudrate"];
@@ -38,6 +39,22 @@
     [0xff, "Handshake"],
   ]);
   const RESERVED_NAMES = new Set(["Ack", "Heartbeat", "Handshake"]);
+  const C_CPP_KEYWORDS = new Set([
+    "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic",
+    "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
+    "bool", "break", "case", "catch", "char", "char16_t", "char32_t", "class",
+    "compl", "concept", "const", "constexpr", "const_cast", "continue", "co_await",
+    "co_return", "co_yield", "decltype", "default", "delete", "do", "double",
+    "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float",
+    "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace",
+    "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq",
+    "private", "protected", "public", "register", "reinterpret_cast", "requires", "restrict",
+    "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast",
+    "struct", "switch", "template", "this", "thread_local", "throw", "true", "try",
+    "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void",
+    "volatile", "wchar_t", "while", "xor", "xor_eq",
+  ]);
   const SYSTEM_MAX_WIRE_PAYLOAD = 4; // Heartbeat/Handshake payload = 4 字节
 
   const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -62,9 +79,9 @@
       ignore_version_mismatch: false,
       reliable_retry_interval_ms: 100,
       reliable_max_retries: 3,
-      enable_heartbeat: true,
       strict_heartbeat: true,
       qos_depth: 10,
+      heartbeat_interval_ms: 1000,
       heartbeat_timeout_ms: 3000,
     },
     type_mappings: {
@@ -105,6 +122,10 @@
 
   function normalizeString(value) {
     return typeof value === "string" ? value : value == null ? "" : String(value);
+  }
+
+  function isReservedCppIdentifier(value) {
+    return C_CPP_KEYWORDS.has(value) || value.startsWith("__") || /^_[A-Z]/.test(value);
   }
 
   function normalizeBoolean(value, fallback = false) {
@@ -264,9 +285,13 @@
         config.reliable_max_retries,
         normalized.config.reliable_max_retries,
       ),
-      enable_heartbeat: normalizeBoolean(config.enable_heartbeat, normalized.config.enable_heartbeat),
+      // 旧版 protocol.yaml 可能包含 enable_heartbeat，导入时静默剔除（心跳始终开启）
       strict_heartbeat: normalizeBoolean(config.strict_heartbeat, normalized.config.strict_heartbeat),
       qos_depth: toInteger(config.qos_depth, normalized.config.qos_depth),
+      heartbeat_interval_ms: toInteger(
+        config.heartbeat_interval_ms,
+        normalized.config.heartbeat_interval_ms,
+      ),
       heartbeat_timeout_ms: toInteger(
         config.heartbeat_timeout_ms,
         normalized.config.heartbeat_timeout_ms,
@@ -335,11 +360,22 @@
       "reliable_retry_interval_ms",
       "reliable_max_retries",
       "qos_depth",
+      "heartbeat_interval_ms",
       "heartbeat_timeout_ms",
     ]) {
       if (!Number.isInteger(cfg[key]) || cfg[key] <= 0) {
         errors.push(`config.${key} 必须是正整数。`);
       }
+    }
+
+    if (
+      Number.isInteger(cfg.heartbeat_interval_ms) &&
+      Number.isInteger(cfg.heartbeat_timeout_ms) &&
+      cfg.heartbeat_interval_ms > 0 &&
+      cfg.heartbeat_timeout_ms > 0 &&
+      cfg.heartbeat_timeout_ms < cfg.heartbeat_interval_ms
+    ) {
+      errors.push("config.heartbeat_timeout_ms 必须 >= heartbeat_interval_ms。");
     }
 
     if (!normalizeString(protocol.serial_controller?.ros__parameters?.port).trim()) {
@@ -352,6 +388,9 @@
 
     const seenIds = new Map();
     const seenNames = new Set();
+    const seenGeneratedSymbols = new Map(
+      Array.from(RESERVED_NAMES, (name) => [name.toUpperCase(), name]),
+    );
     const seenSubTopics = new Map();
     const seenPubTopics = new Map();
     let largestWirePayload = SYSTEM_MAX_WIRE_PAYLOAD;
@@ -367,6 +406,12 @@
         errors.push(`消息名 '${message.name}' 重复。`);
       } else {
         seenNames.add(message.name);
+        const generatedSymbol = message.name.toUpperCase();
+        if (seenGeneratedSymbols.has(generatedSymbol)) {
+          errors.push(`消息 '${label}' 生成的符号 PACKET_ID_${generatedSymbol} 与 '${seenGeneratedSymbols.get(generatedSymbol)}' 冲突。`);
+        } else {
+          seenGeneratedSymbols.set(generatedSymbol, message.name);
+        }
       }
 
       if (!Number.isInteger(message.id) || message.id < 0 || message.id > 255) {
@@ -429,6 +474,8 @@
         const fieldLabel = `消息 '${label}' 的 field[${fieldIndex}]`;
         if (!IDENTIFIER_RE.test(normalizeString(field.proto))) {
           errors.push(`${fieldLabel} 的 proto '${normalizeString(field.proto)}' 必须是合法 C 标识符。`);
+        } else if (isReservedCppIdentifier(field.proto)) {
+          errors.push(`${fieldLabel} 的 proto '${field.proto}' 是 C/C++ 保留标识符。`);
         } else if (seenFieldNames.has(field.proto)) {
           errors.push(`消息 '${label}' 的字段名 '${field.proto}' 重复。`);
         } else {
@@ -637,12 +684,12 @@
         { label: "帧头字节 2", path: "config.head_byte_2", type: "text", value: hexByte(config.head_byte_2) },
         { label: "校验方式", path: "config.checksum", type: "select", value: config.checksum, options: CHECKSUM_OPTIONS },
         { label: "QoS 深度", path: "config.qos_depth", type: "number", value: config.qos_depth },
+        { label: "心跳发送间隔 (ms)", path: "config.heartbeat_interval_ms", type: "number", value: config.heartbeat_interval_ms },
         { label: "心跳超时 (ms)", path: "config.heartbeat_timeout_ms", type: "number", value: config.heartbeat_timeout_ms },
         { label: "启用握手", path: "config.require_handshake", type: "checkbox", value: config.require_handshake },
         { label: "忽略协议版本不匹配", path: "config.ignore_version_mismatch", type: "checkbox", value: config.ignore_version_mismatch },
         { label: "可靠传输重试间隔 (ms)", path: "config.reliable_retry_interval_ms", type: "number", value: config.reliable_retry_interval_ms },
-        { label: "可靠传输最大重试次数", path: "config.reliable_max_retries", type: "number", value: config.reliable_max_retries },
-        { label: "启用心跳", path: "config.enable_heartbeat", type: "checkbox", value: config.enable_heartbeat },
+        { label: "可靠传输重试告警阈值", path: "config.reliable_max_retries", type: "number", value: config.reliable_max_retries },
         { label: "严格心跳检测", path: "config.strict_heartbeat", type: "checkbox", value: config.strict_heartbeat },
       ];
 
