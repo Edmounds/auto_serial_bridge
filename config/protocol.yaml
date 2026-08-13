@@ -40,31 +40,31 @@ type_mappings:
 #   ros_msg    ROS 消息类型，形如 package/msg/Type
 #   fields     按线协议顺序：{ proto: 协议字段名, type: 类型, ros: ROS 字段路径 }
 #
-# 下面是三条示例，替换成你自己的消息即可：
-messages: []
+messages:
+  - name: "FruitDetection"
+    id: 0x10
+    direction: "tx"
+    reliable: false
+    debug_log_mode: "off"
+    sub_topic: "fruit_hardware_bridge/d435i/result"
+    ros_msg: "std_msgs/msg/UInt8MultiArray"
+    notes: |
+      D435i highest-confidence fruit result. When fruit_id is 0, status is 0 and must be ignored.
 
-# messages:
-#   - name: "DemoCommand"
-#     id: 0x01
-#     direction: "tx"
-#     sub_topic: "demo/command"
-#     ros_msg: "std_msgs/msg/UInt32"
-#     fields:
-#       - { proto: "value", type: "u32", ros: "data" }
-#
-#   - name: "DemoReliableCommand"
-#     id: 0x02
-#     direction: "tx"
-#     reliable: true
-#     sub_topic: "demo/reliable_command"
-#     ros_msg: "std_msgs/msg/UInt32"
-#     fields:
-#       - { proto: "value", type: "u32", ros: "data" }
-#
-#   - name: "DemoTelemetry"
-#     id: 0x03
-#     direction: "rx"
-#     pub_topic: "demo/telemetry"
-#     ros_msg: "std_msgs/msg/Float32"
-#     fields:
-#       - { proto: "value", type: "f32", ros: "data" }
+      | fruit_id | English | 中文 |
+      | :---: | :--- | :--- |
+      | 0 | no_detection | 未识别到目标 |
+      | 1 | apple | 苹果 |
+      | 2 | chili | 辣椒 |
+      | 3 | pumpkin | 南瓜 |
+      | 4 | onion | 洋葱 |
+      | 5 | pear | 梨 |
+      | 6 | tomato | 西红柿 |
+
+      | status | English | 中文 |
+      | :---: | :--- | :--- |
+      | 0 | unripe | 未成熟 |
+      | 1 | ripe | 成熟 |
+    fields:
+      - { proto: "fruit_id", type: "u8", ros: "data[0]" }
+      - { proto: "status", type: "u8", ros: "data[1]" }
