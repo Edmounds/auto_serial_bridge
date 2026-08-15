@@ -14,7 +14,7 @@ config:
   head_byte_1: 0x5A             # 帧头字节，两端必须一致
   head_byte_2: 0xA5
   checksum: "CRC8"              # NONE / SUM8 / XOR8 / CRC8
-  require_handshake: true       # 打开串口后先校验协议哈希
+  require_handshake: false       # 打开串口后先校验协议哈希
   ignore_version_mismatch: false
   strict_heartbeat: false       # false 时心跳异常不告警、不重连、不阻塞业务传输
   heartbeat_interval_ms: 1000   # 心跳发送间隔，由 ROS 端周期发起
