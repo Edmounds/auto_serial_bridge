@@ -41,34 +41,6 @@ type_mappings:
 #   fields     按线协议顺序：{ proto: 协议字段名, type: 类型, ros: ROS 字段路径 }
 #
 messages:
-  - name: "FruitDetection"
-    id: 0x10
-    direction: "tx"
-    reliable: false
-    debug_log_mode: "off"
-    sub_topic: "fruit_hardware_bridge/d435i/result"
-    ros_msg: "std_msgs/msg/UInt8MultiArray"
-    notes: |
-      D435i highest-confidence fruit result. When fruit_id is 0, status is 0 and must be ignored.
-
-      | fruit_id | English | 中文 |
-      | :---: | :--- | :--- |
-      | 0 | no_detection | 未识别到目标 |
-      | 1 | apple | 苹果 |
-      | 2 | chili | 辣椒 |
-      | 3 | pumpkin | 南瓜 |
-      | 4 | onion | 洋葱 |
-      | 5 | pear | 梨 |
-      | 6 | tomato | 西红柿 |
-
-      | status | English | 中文 |
-      | :---: | :--- | :--- |
-      | 0 | unripe | 未成熟 |
-      | 1 | ripe | 成熟 |
-    fields:
-      - { proto: "fruit_id", type: "u8", ros: "data[0]" }
-      - { proto: "status", type: "u8", ros: "data[1]" }
-
   - name: "StateMachineCommand"
     id: 0x11
     direction: "tx"
@@ -79,10 +51,11 @@ messages:
     notes: |
       Discrete hardware command. Publish once; reliable transport handles delivery acknowledgement.
 
-      | task_id | Device | task_status = 0 | task_status = 1 |
-      | :---: | :--- | :--- | :--- |
-      | 0 | gripper | grip | open |
-      | 1 | camera gimbal | look down | look up |
+      | task_id | Device or command | task_status = 0 | task_status = 1 | task_status = 2 |
+      | :---: | :--- | :--- | :--- | :--- |
+      | 0 | gripper | grip | open | - |
+      | 1 | camera gimbal | look down | look up | - |
+      | 2 | A/C automatic pick | left | right | both |
     fields:
       - { proto: "task_id", type: "u8", ros: "task_id" }
       - { proto: "task_status", type: "u8", ros: "task_status" }
@@ -94,13 +67,14 @@ messages:
     pub_topic: "fruit_hardware_bridge/execution/callback"
     ros_msg: "fruit_hardware_interfaces/msg/ExecutionCallback"
     notes: |
-      Lower-controller execution status for discrete hardware commands and arm targets.
+      Lower-controller execution status for discrete hardware commands and automatic actions.
 
       | callback_id | Device or command |
       | :---: | :--- |
       | 0 | gripper |
       | 1 | camera gimbal |
-      | 2 | arm target |
+      | 2 | A/C automatic pick |
+      | 3 | arm target |
 
       | callback_status | State |
       | :---: | :--- |
@@ -119,7 +93,7 @@ messages:
     ros_msg: "fruit_hardware_interfaces/msg/ArmTarget"
     notes: |
       One-shot arm target in the camera coordinate frame. target_x, target_y, and target_z use meters.
-      The lower controller reports execution with ExecutionCallback callback_id = 2.
+      The lower controller reports execution with ExecutionCallback callback_id = 3.
 
       | z_type | Area | Hook | Layer |
       | :---: | :---: | :---: | :---: |
