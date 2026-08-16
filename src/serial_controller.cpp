@@ -656,11 +656,7 @@ namespace auto_serial_bridge
         return;
       }
 
-      RCLCPP_WARN_THROTTLE(
-          this->get_logger(), *this->get_clock(), 5000,
-          "心跳确认超时 (%ld ms > %d ms)，非严格模式，继续运行",
-          static_cast<long>(elapsed_ms), heartbeat_timeout_ms_);
-      // 非严格模式: 重置等待状态，立即开始下一轮心跳
+      // 非严格模式不告警、不重连：重置等待状态并立即开始下一轮心跳。
       awaiting_heartbeat_ack_ = false;
     }
 
