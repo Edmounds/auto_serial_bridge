@@ -129,7 +129,7 @@ namespace auto_serial_bridge
 
     inline const char *heartbeat_mode_name(bool strict_heartbeat)
     {
-      return strict_heartbeat ? "strict" : "silent";
+      return strict_heartbeat ? "strict" : "warn_only";
     }
 
     inline bool should_log_raw_tx_frame(bool debug_raw_frame, bool debug_log_enabled)

@@ -117,7 +117,7 @@ local）：串口打开且握手完成为 `true`，断连、心跳超时或重�
 - 心跳始终开启：ROS 端每 `heartbeat_interval_ms` 发起一次心跳，MCU 端协议层
   自动回包；未确认时在 `heartbeat_timeout_ms` 窗口内每个周期重发，单帧丢失
   不会误判断连。整个窗口都未确认时，`strict_heartbeat: true`（默认，生产
-  环境建议保持）告警、断开串口并自动重连；`false` 不告警、不重连，仅建议调试时使用
+  环境建议保持）断开串口并自动重连；`false` 只告警不重连，仅建议调试时使用
   （链路停滞时发送队列会持续堆积）。要求 `heartbeat_timeout_ms >=
   heartbeat_interval_ms`。
 - `reliable_retry_interval_ms` / `reliable_max_retries`：可靠消息的重传间隔与
