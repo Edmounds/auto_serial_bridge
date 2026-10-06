@@ -21,7 +21,7 @@ config:
   heartbeat_timeout_ms: 3000    # 心跳确认超时，须 >= heartbeat_interval_ms
   reliable_retry_interval_ms: 100
   reliable_max_retries: 3       # 未收到 ACK 时每累计此次数输出告警；仍会继续重试
-  qos_depth: 10
+  qos_depth: 64                 # 容纳下位机支持的完整 64 点轨迹，避免突发发布覆盖未消费点
 
 # 字段类型别名 -> 定长 C 类型。支持 uint8_t/uint16_t/uint32_t/int32_t/float。
 type_mappings:
