@@ -185,3 +185,11 @@ AUTO_SERIAL_BRIDGE_RUN_PTY_INTEGRATION=1 python3 -m pytest -q test/test_main.py
 Apache License 2.0。内置的 `js-yaml 4.1.0` 使用 MIT License，详见
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。更新日志见
 [CHANGELOG.md](CHANGELOG.md)。
+
+## fruit_ws 底盘方向映射
+
+当前机器人在桥内将 ROS `linear.x` 和 `angular.z` 分别取反后发送。
+手柄与导航继续使用 ROS 的前进为正、左转为正约定。
+修改字段映射后须重新构建 `auto_serial_bridge`，并重启实际持有串口的桥进程。
+`waypoints_maker.sh` 复用已有桥时，仅重启录点脚本不会加载新映射。
+此修改不改变消息 ID、字段类型、payload 长度或协议哈希。

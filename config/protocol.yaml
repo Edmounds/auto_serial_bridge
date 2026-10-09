@@ -128,5 +128,5 @@ messages:
     ros_msg: "geometry_msgs/msg/Twist"
     notes: "Differential-drive command: linear_x in m/s and angular_z in rad/s."
     fields:
-      - { proto: "linear_x", type: "f32", ros: "linear.x" }
+      - { proto: "linear_x", type: "f32", ros: "-linear.x" }
       - { proto: "angular_z", type: "f32", ros: "angular.z" }
