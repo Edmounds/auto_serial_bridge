@@ -130,6 +130,10 @@ install(PROGRAMS scripts/auto_udev.sh DESTINATION lib/${PROJECT_NAME})
 install(FILES README.md CHANGELOG.md LICENSE THIRD_PARTY_NOTICES.md
   DESTINATION share/${PROJECT_NAME})
 
+configure_file(cmake/link_mcu_output.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/link_mcu_output.cmake" @ONLY)
+install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/link_mcu_output.cmake")
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)

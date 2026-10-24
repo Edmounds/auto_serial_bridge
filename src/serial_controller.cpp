@@ -130,10 +130,9 @@ namespace auto_serial_bridge
 
     RCLCPP_INFO(
         this->get_logger(),
-        "Port: %s, Baudrate: %u, DebugRawFrame: %s, StrictHeartbeat: %s, HeartbeatInterval: %dms, HeartbeatTimeout: %dms",
+        "Port: %s, Baudrate: %u, DebugRawFrame: disabled(deprecated), StrictHeartbeat: %s, HeartbeatInterval: %dms, HeartbeatTimeout: %dms",
         port_.c_str(),
         baudrate_,
-        debug_raw_frame_ ? "true" : "false",
         strict_heartbeat_ ? "true" : "false",
         static_cast<int>(config::HEARTBEAT_INTERVAL_MS),
         heartbeat_timeout_ms_);
@@ -288,15 +287,20 @@ namespace auto_serial_bridge
   {
     if (pkt.payload.size() != sizeof(Packet_Handshake))
     {
-      const std::string payload_hex = detail::format_hex_payload(
-          pkt.payload.data(), pkt.payload.size());
       RCLCPP_WARN_THROTTLE(
           this->get_logger(), *this->get_clock(), 2000,
-          "Received malformed Handshake payload: expected=%zu, got=%zu, local_hash=0x%08X, payload=[%s]",
+          "Received malformed Handshake payload: expected=%zu, got=%zu, local_hash=0x%08X",
           sizeof(Packet_Handshake), pkt.payload.size(),
-          static_cast<unsigned int>(PROTOCOL_HASH), payload_hex.c_str());
+          static_cast<unsigned int>(PROTOCOL_HASH));
       return;
     }
+
+    RCLCPP_DEBUG(
+        this->get_logger().get_child("detail"),
+        "[MCU RX DECODED] id=0x%02X, len=%zu, %s",
+        static_cast<unsigned int>(pkt.id),
+        pkt.payload.size(),
+        describe_protocol_packet(pkt.id, pkt.payload).c_str());
 
     const auto data = pkt.as<Packet_Handshake>();
     const std::string hash_pair = detail::format_hash_pair(
@@ -514,39 +518,32 @@ namespace auto_serial_bridge
         {
           // 正常 ACK 或迟到的 ACK（非严格模式超时重置后才回传），都视为有效
           awaiting_heartbeat_ack_ = false;
-          if (should_log_protocol_debug(PACKET_ID_HEARTBEAT))
-          {
-            RCLCPP_DEBUG(
-                this->get_logger(),
-                "Heartbeat ACK matched: count=%u, state=%s",
-                data.count,
-                state_name());
-          }
+          RCLCPP_DEBUG(
+              this->get_logger().get_child("detail"),
+              "[MCU RX DECODED] id=0x%02X, len=%zu, %s, state=%s",
+              static_cast<unsigned int>(pkt.id),
+              pkt.payload.size(),
+              describe_protocol_packet(pkt.id, pkt.payload).c_str(),
+              state_name());
         }
         else
         {
-          const std::string payload_hex = detail::format_hex_payload(
-              pkt.payload.data(), pkt.payload.size());
           RCLCPP_WARN_THROTTLE(
               this->get_logger(), *this->get_clock(), 2000,
-              "心跳计数不匹配: expected=%u, got=%u, state=%s, payload=[%s]",
+              "心跳计数不匹配: expected=%u, got=%u, state=%s",
               last_heartbeat_tx_count_,
               data.count,
-              state_name(),
-              payload_hex.c_str());
+              state_name());
         }
       }
       else
       {
-        const std::string payload_hex = detail::format_hex_payload(
-            pkt.payload.data(), pkt.payload.size());
         RCLCPP_WARN_THROTTLE(
             this->get_logger(), *this->get_clock(), 2000,
-            "Received malformed Heartbeat payload: expected=%zu, got=%zu, state=%s, payload=[%s]",
+            "Received malformed Heartbeat payload: expected=%zu, got=%zu, state=%s",
             sizeof(Packet_Heartbeat),
             pkt.payload.size(),
-            state_name(),
-            payload_hex.c_str());
+            state_name());
       }
     }
 
@@ -556,6 +553,12 @@ namespace auto_serial_bridge
       {
         const auto data = pkt.as<Packet_Ack>();
         reliable_sender_->on_ack_received(data.acked_id, data.ack_seq);
+        RCLCPP_DEBUG(
+            this->get_logger().get_child("detail"),
+            "[MCU RX DECODED] id=0x%02X, len=%zu, %s",
+            static_cast<unsigned int>(pkt.id),
+            pkt.payload.size(),
+            describe_protocol_packet(pkt.id, pkt.payload).c_str());
       }
       else
       {
@@ -685,29 +688,14 @@ namespace auto_serial_bridge
     return config::is_debug_log_enabled(id);
   }
 
-  bool SerialController::should_log_mcu_tx_raw(PacketID id) const
-  {
-    return detail::should_log_raw_tx_frame(debug_raw_frame_, should_log_protocol_debug(id));
-  }
-
   void SerialController::log_mcu_tx(const std::vector<uint8_t> &packet_bytes) const
   {
     const PacketID id = packet_bytes.size() > 2
                             ? static_cast<PacketID>(packet_bytes[2])
                             : static_cast<PacketID>(0);
     const bool debug_log_enabled = should_log_protocol_debug(id);
-    const bool log_raw_frame = should_log_mcu_tx_raw(id);
     if (packet_bytes.size() < 5)
     {
-      if (log_raw_frame)
-      {
-        RCLCPP_DEBUG(
-            this->get_logger(),
-            "[MCU TX RAW] %s",
-            detail::format_hex_payload(
-                packet_bytes.data(), packet_bytes.size(), packet_bytes.size())
-                .c_str());
-      }
       return;
     }
 
@@ -716,25 +704,14 @@ namespace auto_serial_bridge
     const size_t checksum_size = 1;
     const size_t expected_size = payload_offset + payload_len + checksum_size;
 
-    if (log_raw_frame)
-    {
-      RCLCPP_DEBUG(
-          this->get_logger(),
-          "[MCU TX RAW] %s",
-          detail::format_hex_payload(
-              packet_bytes.data(), packet_bytes.size(), packet_bytes.size())
-              .c_str());
-    }
-
-    if (!debug_log_enabled)
-    {
-      return;
-    }
+    auto target_logger = debug_log_enabled
+                             ? this->get_logger()
+                             : this->get_logger().get_child("detail");
 
     if (packet_bytes.size() != expected_size)
     {
       RCLCPP_DEBUG(
-          this->get_logger(),
+          target_logger,
           "[MCU TX DECODED] packet_id=0x%02X, payload_len=%u, frame_size=%zu, expected_size=%zu",
           static_cast<unsigned int>(static_cast<uint8_t>(id)),
           static_cast<unsigned int>(payload_len),
@@ -747,7 +724,7 @@ namespace auto_serial_bridge
         packet_bytes.begin() + payload_offset,
         packet_bytes.begin() + payload_offset + payload_len);
     RCLCPP_DEBUG(
-        this->get_logger(),
+        target_logger,
         "[MCU TX DECODED] id=0x%02X, len=%u, checksum=0x%02X, %s",
         static_cast<unsigned int>(static_cast<uint8_t>(id)),
         static_cast<unsigned int>(payload_len),

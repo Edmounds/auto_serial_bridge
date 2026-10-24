@@ -60,17 +60,31 @@ source install/setup.bash
 生成的下位机文件在：
 
 ```text
+src/auto_serial_bridge/mcu_output/                                     # 快捷入口（相对符号链接）
 install/auto_serial_bridge/share/auto_serial_bridge/mcu_output/          # 交付目录（从这里复制）
 build/auto_serial_bridge/include/auto_serial_bridge/generated/           # 构建中间产物（勿直接使用）
 ```
 
-**从 `install` 下的 `mcu_output` 复制。** 两处内容在编译成功后一致，但
-`install` 是稳定的交付位置；`build` 是中间产物，`--cmake-clean-first`、
-`rm -rf build` 等操作会随时清掉它。
+**从源码包的 `mcu_output` 快捷入口复制即可。** 安装时自动创建相对符号链接，
+指向本次实际安装目录中的 `share/auto_serial_bridge/mcu_output`。
+普通安装、`--merge-install` 和自定义安装目录均按实际路径计算，不依赖固定工作区层级。
+链接不参与 Git 跟踪，也不复制第二份生成文件。
+
+`install` 是交付位置；`build` 是中间产物，清理构建目录可能删除中间产物。
+构建失败时可能仍保留旧交付文件，请先确认本次构建成功。
+同一源码用于多处构建时，链接以最后一次安装为准。
+已有实体 `mcu_output` 文件或目录不会被自动覆盖，链接创建失败只告警，不中断安装。
+源码目录只读时，直接从安装目录复制。
+
+在工作区根目录检查快捷入口：
+
+```bash
+test -L src/auto_serial_bridge/mcu_output && ls src/auto_serial_bridge/mcu_output/
+```
 
 集成步骤：
 
-1. 把 `install/.../mcu_output/` 里的 `protocol.h` 和 `protocol.c` 复制到 MCU 工程。
+1. 把源码包 `mcu_output/` 里的 `protocol.h` 和 `protocol.c` 复制到 MCU 工程。
 2. 实现 `void serial_write(const uint8_t *data, uint16_t len)`，接到 UART 发送。
 3. 把 UART 收到的每个字节传给 `protocol_fsm_feed(uint8_t byte)`。
 4. 在 `on_receive_<Message>()` 回调中处理 ROS 发来的消息。
@@ -87,14 +101,18 @@ build/auto_serial_bridge/include/auto_serial_bridge/generated/           # 构�
 ### 5. 启动
 
 ```bash
-ros2 launch auto_serial_bridge serial_bridge_by_node.launch.py
-# 覆盖串口 / 波特率 / 日志级别
-ros2 launch auto_serial_bridge serial_bridge_by_node.launch.py \
-  port:=/dev/ttyUSB0 baudrate:=921600 log_level:=debug
+ros2 launch auto_serial_bridge auto_serial_bridge.launch.py
+# 仅覆盖日志级别与仿真时钟
+ros2 launch auto_serial_bridge auto_serial_bridge.launch.py \
+  log_level:=debug use_sim_time:=false
 ```
 
-也支持 component 方式（`serial_bridge_by_component.launch.py`）或直接
-`ros2 run auto_serial_bridge serial_node`。
+Launch 通过 ROS 包目录定位 `config/protocol.yaml`，不依赖固定工作区路径。
+串口与波特率仅使用 YAML 的 `serial_controller.ros__parameters`，不提供命令行覆盖。
+配置结构缺失、串口为空或波特率无效时，启动直接报错，不回退到默认串口。
+修改配置后重新编译并重启串口桥。
+
+也支持直接 `ros2 run auto_serial_bridge serial_node`。
 
 节点在 `auto_serial_bridge/ready` 话题发布 `std_msgs/msg/Bool`（transient
 local）：串口打开且握手完成为 `true`，断连、心跳超时或重连中为 `false`。
@@ -105,7 +123,7 @@ local）：串口打开且握手完成为 `true`，断连、心跳超时或重�
 
 | 部分 | 作用 |
 | :--- | :--- |
-| `serial_controller` | ROS 节点运行参数：`port`、`baudrate`、`debug_raw_frame` |
+| `serial_controller` | ROS 节点运行参数：`port`、`baudrate`；`debug_raw_frame`（废弃兼容参数，raw 帧输出已彻底移除） |
 | `config` | 线协议与传输行为，参与代码生成 |
 | `type_mappings` | 字段类型别名到定长 C 类型的映射 |
 | `messages` | 业务消息列表 |
@@ -154,7 +172,19 @@ sudo ./scripts/auto_udev.sh
 脚本按 VID/PID/序列号生成规则；设备无序列号且接了多个同型号设备时，需按 USB
 端口手写更具体的规则。
 
+## 调试与日志说明
+
+- **彻底移除 raw 十六进制数据**：节点不再输出 `[MCU TX RAW]` 等原始字节流，避免日志刷屏与低信噪比信息干扰。
+- **全量字段结构化解码**：所有合法接收和发送的数据包均通过自动生成的 `describe_packet` 进行可读字段解码（如 `[MCU TX DECODED]` 与 `[MCU RX DECODED]`）。
+- **logger 分流与落盘机制**：
+  - 开启 `debug_log_mode: on` 的消息（如轨迹头、轨迹点、控制模式）输出至 `serial_controller`，供显式调试模式查看。
+  - 关闭调试输出的高频消息（如 20Hz ArmStatus、底盘速度、系统心跳/ACK）输出至 `serial_controller.detail` 子 logger，终端静默过滤，但完整写入磁盘运行日志，供事后定位排查。
+
 ## 测试
+
+测试覆盖校验算法、协议收发与错误恢复、可靠重传和处理性能。
+代码生成与校验算法构建矩阵使用独立的 `test/fixtures/protocol_test.yaml`，不锁定业务配置值。
+测试不匹配生成源码或日志文案，不要求业务消息列表、串口或波特率保持固定。
 
 ```bash
 colcon build --packages-select auto_serial_bridge --cmake-args -DBUILD_TESTING=ON
@@ -177,8 +207,9 @@ AUTO_SERIAL_BRIDGE_RUN_PTY_INTEGRATION=1 python3 -m pytest -q test/test_main.py
 - **握手一直失败**：两端必须使用同一次构建的产物，对比 `PROTOCOL_HASH`；
   不要混用新旧 `protocol.h` / `protocol.c`。
 - **找不到自定义消息包**：先安装或构建提供 `ros_msg` 的包，再重新编译本包。
-- **找不到 mcu_output**：它在 `install/.../share/auto_serial_bridge/` 下，
-  不在源码目录；先确认编译成功。
+- **机械臂接口包合并迁移 (`fruit_interfaces`)**：工作区已将 `fruit_arm_interfaces` 与 `fruit_hardware_interfaces` 合并为 `fruit_interfaces`。线协议字段与哈希保持不变，MCU 代码无需重新烧录；上位机仅更新 ROS 绑定中的包名与依赖。
+- **找不到 mcu_output**：先确认构建安装成功，并检查安装日志中的链接告警。
+  源码包内的 `mcu_output` 是快捷入口，实体文件在安装目录的 `share/auto_serial_bridge/mcu_output/`。
 
 ## 许可证
 

@@ -132,11 +132,6 @@ namespace auto_serial_bridge
       return strict_heartbeat ? "strict" : "warn_only";
     }
 
-    inline bool should_log_raw_tx_frame(bool debug_raw_frame, bool debug_log_enabled)
-    {
-      return debug_raw_frame && debug_log_enabled;
-    }
-
   } // namespace detail
 
   /**
@@ -197,7 +192,6 @@ namespace auto_serial_bridge
         size_t bytes_transferred);
     void log_mcu_tx(const std::vector<uint8_t> &packet_bytes) const;
     bool should_log_protocol_debug(PacketID id) const;
-    bool should_log_mcu_tx_raw(PacketID id) const;
     void check_connection();
     void check_connection_impl();
     void reset_serial();

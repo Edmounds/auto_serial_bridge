@@ -30,3 +30,4 @@ devel/
 _codeql_detected_source_root
 
 # Generated files are emitted under the CMake build directory.
+/mcu_output

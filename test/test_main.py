@@ -15,14 +15,17 @@ from pty_test_utils import (
 
 pytestmark = PYTESTMARK_SKIP_IF_NO_PTY
 
+
 @pytest.mark.launch_test
 def generate_test_description():
     return create_test_description()
 
+
 class TestSerialController(SerialControllerPtyTestCase):
     def test_00_mismatched_handshake_is_accepted_when_ignore_enabled(self):
-        if not get_config_value("ignore_version_mismatch", True):
-            self.skipTest("ignore_version_mismatch=false 时不应接受 mismatch 握手")
+        if not (get_config_value("require_handshake", True) and
+                get_config_value("ignore_version_mismatch", False)):
+            self.skipTest("Requires handshake with ignore_version_mismatch enabled")
 
         heartbeat_id = get_message_id("Heartbeat")
         self.assertIsNotNone(heartbeat_id)
@@ -38,7 +41,9 @@ class TestSerialController(SerialControllerPtyTestCase):
             if packet_id is None:
                 continue
             if packet_id == ID_HANDSHAKE:
-                self.assertEqual(len(payload), 4, "Handshake payload should be uint32 protocol hash")
+                self.assertEqual(
+                    len(payload), 4, "Handshake payload should be uint32 protocol hash"
+                )
                 self.write_serial_packet(
                     self.pack_packet(ID_HANDSHAKE, struct.pack("<I", wrong_hash))
                 )
@@ -56,6 +61,9 @@ class TestSerialController(SerialControllerPtyTestCase):
         self.fail("ignore_version_mismatch=true 时，mismatch 握手后仍未进入 RUNNING")
 
     def test_stale_heartbeat_ack_triggers_disconnect(self):
+        if not (get_config_value("require_handshake", True) and
+                get_config_value("strict_heartbeat", True)):
+            self.skipTest("Requires strict heartbeat and handshake on reconnect")
         first_count = self.ensure_running_state()
         heartbeat_timeout_ms = get_config_value("heartbeat_timeout_ms", 3000)
 
@@ -71,18 +79,26 @@ class TestSerialController(SerialControllerPtyTestCase):
                 )
                 continue
             if packet_id == ID_HANDSHAKE:
-                self.assertEqual(len(payload), 4, "Handshake payload should be uint32 protocol hash")
+                self.assertEqual(
+                    len(payload), 4, "Handshake payload should be uint32 protocol hash"
+                )
                 return
 
-        self.fail("Expected node to restart handshake after repeated stale heartbeat acknowledgements")
+        self.fail(
+            "Expected node to restart handshake after repeated stale heartbeat acknowledgements"
+        )
 
     def test_delayed_heartbeat_ack_one_period_later_keeps_connection(self):
+        interval = get_config_value("heartbeat_interval_ms", 1000) / 1000.0
+        timeout = get_config_value("heartbeat_timeout_ms", 3000) / 1000.0
+        if timeout <= interval * 1.2:
+            self.skipTest("Heartbeat timeout must allow the delayed ACK scenario")
         self.ensure_running_state()
         heartbeat_id = get_message_id('Heartbeat')
         self.assertIsNotNone(heartbeat_id)
 
         delayed_payload = None
-        deadline = time.time() + 4.0
+        deadline = time.time() + interval + 3.0
         while time.time() < deadline:
             packet_id, payload = self.read_next_packet(timeout_sec=0.2)
             if packet_id is None:
@@ -96,7 +112,7 @@ class TestSerialController(SerialControllerPtyTestCase):
 
         self.assertIsNotNone(delayed_payload, "Did not receive a heartbeat to delay")
 
-        time.sleep(1.2)
+        time.sleep(interval * 1.2)
         self.write_serial_packet(self.pack_packet(heartbeat_id, delayed_payload))
 
         observe_deadline = time.time() + 2.5

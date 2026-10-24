@@ -33,16 +33,11 @@ def _copy_source_tree(source_root: Path, dest_root: Path) -> None:
             "build",
             "install",
             "log",
+            "mcu_output",
             "__pycache__",
             ".pytest_cache",
         ),
     )
-
-
-def _load_protocol_config(repo_root: Path) -> tuple[dict, str]:
-    protocol_path = _protocol_path(repo_root)
-    original_text = protocol_path.read_text()
-    return yaml.safe_load(original_text), original_text
 
 
 def _write_protocol_config(repo_root: Path, config: dict) -> None:
@@ -75,9 +70,8 @@ def run_checksum_build_matrix() -> list[dict]:
         temp_root = Path(temp_root_str)
         matrix_source_root = temp_root / "src" / "auto_serial_bridge"
         _copy_source_tree(_repo_root(), matrix_source_root)
-        base_config, _ = _load_protocol_config(matrix_source_root)
-        if "config" not in base_config:
-            raise ValueError("protocol.yaml is missing top-level 'config'")
+        fixture_path = matrix_source_root / "test" / "fixtures" / "protocol_test.yaml"
+        base_config = yaml.safe_load(fixture_path.read_text(encoding="utf-8"))
 
         for algorithm in SUPPORTED_ALGOS:
             next_config = copy.deepcopy(base_config)

@@ -618,6 +618,12 @@ def _vector_label(expr: str) -> str:
 
 
 def _analyze_ros_path(path: str, root_var: str, pointer: bool):
+    negate = path.startswith('-')
+    if negate:
+        if not pointer:
+            raise ValueError("Unary negation is only supported for ROS-to-MCU fields")
+        path = path[1:]
+
     current_expr = root_var
     access_expr = root_var
     vector_requirements = {}
@@ -640,6 +646,9 @@ def _analyze_ros_path(path: str, root_var: str, pointer: bool):
             access_expr = base_expr
 
         current_expr = access_expr
+
+    if negate:
+        access_expr = f"-({access_expr})"
 
     return access_expr, vector_requirements
 
@@ -676,11 +685,23 @@ def _write_guarded_rx_debug_log(f, msg_name: str, fmt_parts, arg_parts) -> None:
         fmt_str = ", ".join(fmt_parts)
         args_str = ", ".join(arg_parts)
         f.write(
-            f"                RCLCPP_DEBUG(logger, \"RX {msg_name}: {fmt_str}\", {args_str});\n"
+            f"                RCLCPP_DEBUG(logger, \"[MCU RX DECODED] id=0x%02X, len=%zu, {msg_name}: {fmt_str}\", static_cast<unsigned int>(id), data.size(), {args_str});\n"
         )
     else:
         f.write(
-            f"                RCLCPP_DEBUG(logger, \"RX {msg_name}\");\n"
+            f"                RCLCPP_DEBUG(logger, \"[MCU RX DECODED] id=0x%02X, len=%zu, {msg_name}\", static_cast<unsigned int>(id), data.size());\n"
+        )
+    f.write("            } else {\n")
+    f.write("                auto detail_logger = rclcpp::get_logger(std::string(logger.get_name()) + \".detail\");\n")
+    if fmt_parts:
+        fmt_str = ", ".join(fmt_parts)
+        args_str = ", ".join(arg_parts)
+        f.write(
+            f"                RCLCPP_DEBUG(detail_logger, \"[MCU RX DECODED] id=0x%02X, len=%zu, {msg_name}: {fmt_str}\", static_cast<unsigned int>(id), data.size(), {args_str});\n"
+        )
+    else:
+        f.write(
+            f"                RCLCPP_DEBUG(detail_logger, \"[MCU RX DECODED] id=0x%02X, len=%zu, {msg_name}\", static_cast<unsigned int>(id), data.size());\n"
         )
     f.write("            }\n")
 
@@ -744,40 +765,39 @@ inline bool ensure_size(T& container, std::size_t required) {
 
 """)
 
-        f.write("// MCU TX DECODED helper.\n")
+        f.write("// Packet DECODED description helper (covers all TX, RX, and system packets).\n")
         f.write("inline std::string describe_packet(PacketID id, const std::vector<uint8_t>& payload) {\n")
         f.write("    std::ostringstream out;\n")
         f.write("    switch(id) {\n")
         for msg in messages:
-            if msg['direction'] in ('tx', 'both'):
-                f.write(f"        case PACKET_ID_{msg['name'].upper()}: {{\n")
-                f.write(f"            if (payload.size() < sizeof(Packet_{msg['name']})) {{\n")
-                f.write(f"                out << \"{msg['name']}: payload_size=\" << payload.size() << \" expected>=\" << sizeof(Packet_{msg['name']});\n")
-                f.write("                return out.str();\n")
-                f.write("            }\n")
-                f.write(f"            Packet_{msg['name']} pkt;\n")
-                f.write("            std::memcpy(&pkt, payload.data(), sizeof(pkt));\n")
-                field_parts = []
-                for field in msg['fields']:
-                    field_name = field['proto']
-                    field_type = str(field.get('type', '')).lower()
-                    if field_type.startswith('f'):
-                        field_parts.append(f' << "{field_name}=" << static_cast<double>(pkt.{field_name})')
-                    elif field_type.startswith('u'):
-                        field_parts.append(f' << "{field_name}=" << static_cast<unsigned int>(pkt.{field_name})')
-                    else:
-                        field_parts.append(f' << "{field_name}=" << static_cast<int>(pkt.{field_name})')
-                if field_parts:
-                    joined = ' << ", "'.join(field_parts)
-                    f.write(f"            out << \"{msg['name']}: \"{joined};\n")
+            f.write(f"        case PACKET_ID_{msg['name'].upper()}: {{\n")
+            f.write(f"            if (payload.size() < sizeof(Packet_{msg['name']})) {{\n")
+            f.write(f"                out << \"{msg['name']}: payload_size=\" << payload.size() << \" expected>=\" << sizeof(Packet_{msg['name']});\n")
+            f.write("                return out.str();\n")
+            f.write("            }\n")
+            f.write(f"            Packet_{msg['name']} pkt;\n")
+            f.write("            std::memcpy(&pkt, payload.data(), sizeof(pkt));\n")
+            field_parts = []
+            for field in msg['fields']:
+                field_name = field['proto']
+                field_type = str(field.get('type', '')).lower()
+                if field_type.startswith('f'):
+                    field_parts.append(f' << "{field_name}=" << static_cast<double>(pkt.{field_name})')
+                elif field_type.startswith('u'):
+                    field_parts.append(f' << "{field_name}=" << static_cast<unsigned int>(pkt.{field_name})')
                 else:
-                    f.write(f"            out << \"{msg['name']}\";\n")
-                if msg.get('reliable', False):
-                    f.write(f"            if (payload.size() > sizeof(Packet_{msg['name']})) {{\n")
-                    f.write(f"                out << \", ack_seq=\" << static_cast<unsigned int>(payload[sizeof(Packet_{msg['name']})]);\n")
-                    f.write("            }\n")
-                f.write("            return out.str();\n")
-                f.write("        }\n")
+                    field_parts.append(f' << "{field_name}=" << static_cast<int>(pkt.{field_name})')
+            if field_parts:
+                joined = ' << ", "'.join(field_parts)
+                f.write(f"            out << \"{msg['name']}: \"{joined};\n")
+            else:
+                f.write(f"            out << \"{msg['name']}\";\n")
+            if msg.get('reliable', False):
+                f.write(f"            if (payload.size() > sizeof(Packet_{msg['name']})) {{\n")
+                f.write(f"                out << \", ack_seq=\" << static_cast<unsigned int>(payload[sizeof(Packet_{msg['name']})]);\n")
+                f.write("            }\n")
+            f.write("            return out.str();\n")
+            f.write("        }\n")
         f.write("        default:\n")
         f.write("            out << \"packet_id=0x\" << std::hex << static_cast<unsigned int>(static_cast<uint8_t>(id)) << std::dec << \", payload_size=\" << payload.size();\n")
         f.write("            return out.str();\n")

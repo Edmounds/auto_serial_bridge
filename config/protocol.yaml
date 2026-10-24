@@ -5,9 +5,9 @@
 
 serial_controller:
   ros__parameters:
-    port: "/dev/stm32"          # 串口设备路径，可用 launch 参数 port:= 覆盖
-    baudrate: 115200            # 波特率，可用 launch 参数 baudrate:= 覆盖
-    debug_raw_frame: false      # 配合 debug 日志输出原始收发帧
+    port: "/dev/ttyACM0"          # 串口设备路径，仅从此 YAML 读取
+    baudrate: 115200            # 波特率，仅从此 YAML 读取
+    debug_raw_frame: false      # 废弃兼容参数（raw 帧输出已彻底移除，设为 true/false 均不输出 raw）
 
 config:
   buffer_size: 1024             # 接收缓冲区，须能容纳最大完整帧
@@ -19,7 +19,7 @@ config:
   strict_heartbeat: false       # false 时心跳异常不告警、不重连、不阻塞业务传输
   heartbeat_interval_ms: 1000   # 心跳发送间隔，由 ROS 端周期发起
   heartbeat_timeout_ms: 3000    # 心跳确认超时，须 >= heartbeat_interval_ms
-  reliable_retry_interval_ms: 100
+  reliable_retry_interval_ms: 1000
   reliable_max_retries: 3       # 未收到 ACK 时每累计此次数输出告警；仍会继续重试
   qos_depth: 64                 # 容纳下位机支持的完整 64 点轨迹，避免突发发布覆盖未消费点
 
@@ -41,92 +41,129 @@ type_mappings:
 #   fields     按线协议顺序：{ proto: 协议字段名, type: 类型, ros: ROS 字段路径 }
 #
 messages:
-  - name: "StateMachineCommand"
-    id: 0x11
-    direction: "tx"
-    reliable: true
-    debug_log_mode: "on"
-    sub_topic: "fruit_hardware_bridge/state_machine/command"
-    ros_msg: "fruit_hardware_interfaces/msg/StateMachineCommand"
-    notes: |
-      Discrete hardware command. Publish once; reliable transport handles delivery acknowledgement.
-
-      | task_id | Device or command | task_status = 0 | task_status = 1 | task_status = 2 |
-      | :---: | :--- | :--- | :--- | :--- |
-      | 0 | gripper | grip | open | - |
-      | 1 | camera gimbal | look down | look up | - |
-      | 2 | A/C automatic pick | left | right | both |
-    fields:
-      - { proto: "task_id", type: "u8", ros: "task_id" }
-      - { proto: "task_status", type: "u8", ros: "task_status" }
-
-  - name: "ExecutionCallback"
-    id: 0x12
-    direction: "rx"
-    debug_log_mode: "on"
-    pub_topic: "fruit_hardware_bridge/execution/callback"
-    ros_msg: "fruit_hardware_interfaces/msg/ExecutionCallback"
-    notes: |
-      Lower-controller execution status for discrete hardware commands and automatic actions.
-
-      | callback_id | Device or command |
-      | :---: | :--- |
-      | 0 | gripper |
-      | 1 | camera gimbal |
-      | 2 | A/C automatic pick |
-      | 3 | arm target |
-
-      | callback_status | State |
-      | :---: | :--- |
-      | 0 | completed |
-      | 1 | executing |
-    fields:
-      - { proto: "callback_id", type: "u8", ros: "callback_id" }
-      - { proto: "callback_status", type: "u8", ros: "callback_status" }
-
-  - name: "ArmTarget"
-    id: 0x13
-    direction: "tx"
-    reliable: true
-    debug_log_mode: "on"
-    sub_topic: "fruit_hardware_bridge/arm/target"
-    ros_msg: "fruit_hardware_interfaces/msg/ArmTarget"
-    notes: |
-      One-shot arm target in the camera coordinate frame. target_x, target_y, and target_z use meters.
-      The lower controller reports execution with ExecutionCallback callback_id = 3.
-
-      | z_type | Area | Hook | Layer |
-      | :---: | :---: | :---: | :---: |
-      | 0 | ground | - | - |
-      | 1 | B | 1 | 1 |
-      | 2 | B | 1 | 2 |
-      | 3 | B | 2 | 1 |
-      | 4 | B | 2 | 2 |
-      | 5 | B | 3 | 1 |
-      | 6 | B | 3 | 2 |
-      | 7 | D | 1 | 1 |
-      | 8 | D | 1 | 2 |
-      | 9 | D | 1 | 3 |
-      | 10 | D | 2 | 1 |
-      | 11 | D | 2 | 2 |
-      | 12 | D | 2 | 3 |
-      | 13 | D | 3 | 1 |
-      | 14 | D | 3 | 2 |
-      | 15 | D | 3 | 3 |
-    fields:
-      - { proto: "target_x", type: "f32", ros: "target_x" }
-      - { proto: "target_y", type: "f32", ros: "target_y" }
-      - { proto: "target_z", type: "f32", ros: "target_z" }
-      - { proto: "z_type", type: "u8", ros: "z_type" }
-
-  - name: "VelocityCommand"
-    id: 0x14
+  - name: "ChassisVelocity"
+    id: 0x01
     direction: "tx"
     reliable: false
     debug_log_mode: "off"
     sub_topic: "cmd_vel"
     ros_msg: "geometry_msgs/msg/Twist"
-    notes: "Differential-drive command: linear_x in m/s and angular_z in rad/s."
+    notes: "Differential-drive command: linear_x in m/s; angular_z is negated before transmission to match the lower controller yaw direction."
     fields:
       - { proto: "linear_x", type: "f32", ros: "-linear.x" }
-      - { proto: "angular_z", type: "f32", ros: "angular.z" }
+      - { proto: "angular_z", type: "f32", ros: "-angular.z" }
+
+  - name: "TrajectoryHeader"
+    id: 0x10
+    direction: "tx"
+    reliable: true
+    debug_log_mode: "on"
+    sub_topic: "fruit_hardware_bridge/arm/trajectory_header"
+    ros_msg: "fruit_interfaces/msg/TrajectoryHeader"
+    notes: "机械臂新轨迹声明包（包含唯一任务 ID 与路点总数 point_num）。下发新轨迹前必须先发送此包申请缓冲区。"
+    fields:
+      - { proto: "trajectory_id", type: "u32", ros: "trajectory_id" }
+      - { proto: "point_num", type: "u16", ros: "point_num" }
+
+  - name: "TrajectoryPoint"
+    id: 0x11
+    direction: "tx"
+    reliable: true
+    debug_log_mode: "on"
+    sub_topic: "fruit_hardware_bridge/arm/trajectory_point"
+    ros_msg: "fruit_interfaces/msg/TrajectoryPoint"
+    notes: |
+      单点航路点数据。包含时间戳、4 关节目标角度（弧度 rad）与夹爪动作：
+      - **gripper_action 夹爪动作**：
+        - `0`: `HOLD`（保持当前开度）
+        - `1`: `OPEN`（张开夹爪）
+        - `2`: `CLOSE`（闭合夹爪）
+      - **is_via_point 到位类型**：
+        - `0`: 精确到达点，使用严格到位容差
+        - `1`: 途经点，使用较大到位容差
+      - 自动生成的 PTP/LIN 插值点发送 `1`；未配置该字段的 preset waypoint 和 service 目标点发送 `0`。
+    fields:
+      - { proto: "trajectory_id", type: "u32", ros: "trajectory_id" }
+      - { proto: "point_id", type: "u16", ros: "point_id" }
+      - { proto: "time_from_start", type: "u32", ros: "time_from_start" }
+      - { proto: "joint_1", type: "f32", ros: "joint_1" }
+      - { proto: "joint_2", type: "f32", ros: "joint_2" }
+      - { proto: "joint_3", type: "f32", ros: "joint_3" }
+      - { proto: "joint_4", type: "f32", ros: "joint_4" }
+      - { proto: "gripper_action", type: "u8", ros: "gripper_action" }
+      - { proto: "is_via_point", type: "u8", ros: "is_via_point" }
+
+  - name: "ArmControlMode"
+    id: 0x12
+    direction: "tx"
+    reliable: true
+    debug_log_mode: "on"
+    sub_topic: "fruit_hardware_bridge/arm/control_mode"
+    ros_msg: "fruit_interfaces/msg/ArmControlMode"
+    notes: |
+      机械臂控制模式切换指令（可靠重传包）：
+      - **control_mode 控制模式**：
+        - `0`: `TRAJECTORY`（点火启动执行已接收的轨迹，由 IDLE 进入 RUNNING）
+        - `1`: `STOP`（平滑减速停机并清除残余轨迹，同时解除 EMERGENCY 锁定，复位回 IDLE）
+        - `2`: `ESTOP`（最高优先级硬件急停锁定，电机立即切断/锁死，进入 EMERGENCY）
+    fields:
+      - { proto: "control_mode", type: "u8", ros: "control_mode" }
+
+  - name: "ArmStatus"
+    id: 0x20
+    direction: "rx"
+    debug_log_mode: "off"
+    pub_topic: "fruit_hardware_bridge/arm/status"
+    ros_msg: "fruit_interfaces/msg/ArmStatus"
+    notes: |
+      下位机每 50ms（20Hz 周期）主动向上位机广播的综合遥测状态包：
+      - **task_status 任务状态机**：
+        - `0`: `STATUS_IDLE`（空闲状态：闭环保持，无轨迹运行，可接收新指令）
+        - `1`: `STATUS_RUNNING`（正在执行轨迹：沿多项式轨迹运动中，progress 持续上报）
+        - `2`: `STATUS_COMPLETED`（到位完成：轨迹到达终点且停稳，上位机收到后判定任务成功推进下一步）
+        - `3`: `STATUS_FAILED`（执行失败：超时丢步或硬件故障）
+        - `4`: `STATUS_EMERGENCY`（急停锁定：电机锁死，需上位机发送 control_mode=1 解锁恢复）
+      - **progress 执行进度**：`0.0 ~ 100.0%`
+      - **gripper_state 夹爪物理状态**：
+        - `0`: `HOLD / UNKNOWN`（保持/未知）
+        - `1`: `OPEN`（已完全张开）
+        - `2`: `CLOSE`（已闭合）
+      - **error_code 故障报警码**：
+        - `0`: `ERROR_NONE`（正常无故障）
+        - `1001`: `ERROR_TIMEOUT`（任务执行超时）
+        - `1002`: `ERROR_LIMIT_EXCEEDED`（关节角度超软限位）
+        - `1003`: `ERROR_ESTOP_TRIGGERED`（硬件急停触发保护）
+
+      时序契约与状态流转示意：
+      ```text
+      上位机 (ROS 2)                                          下位机 (STM32)
+            │                                                       │
+            │ 1. TrajectoryHeader (id, point_num=N)                 │
+            ├──────────────────────────────────────────────────────►│ 申请缓冲区，计数归零
+            │                                                       │
+            │ 2. 依次发送 TrajectoryPoint 0 ~ N-1 (rad, act, ms)   │
+            ├──────────────────────────────────────────────────────►│ 逐点存入队列
+            │                                                       │
+            │ 3. ArmControlMode (control_mode=0: TRAJECTORY)        │
+            ├──────────────────────────────────────────────────────►│ 启动插值执行，进入 RUNNING (1)
+            │                                                       │
+            │ 4. 20Hz 周期接收 ArmStatus (status=1, progress)       │
+            │◄──────────────────────────────────────────────────────┤ 50ms 周期广播进度
+            │                                                       │
+            │ 5. ArmStatus (status=2: COMPLETED, progress=100)      │
+            │◄──────────────────────────────────────────────────────┤ 终点到位停稳，复位至 IDLE (0)
+      ```
+    fields:
+      - { proto: "trajectory_id", type: "u32", ros: "trajectory_id" }
+      - { proto: "task_status", type: "u8", ros: "task_status" }
+      - { proto: "progress", type: "f32", ros: "progress" }
+      - { proto: "joint_1", type: "f32", ros: "joint_1" }
+      - { proto: "joint_2", type: "f32", ros: "joint_2" }
+      - { proto: "joint_3", type: "f32", ros: "joint_3" }
+      - { proto: "joint_4", type: "f32", ros: "joint_4" }
+      - { proto: "joint_1_velocity", type: "f32", ros: "joint_1_velocity" }
+      - { proto: "joint_2_velocity", type: "f32", ros: "joint_2_velocity" }
+      - { proto: "joint_3_velocity", type: "f32", ros: "joint_3_velocity" }
+      - { proto: "joint_4_velocity", type: "f32", ros: "joint_4_velocity" }
+      - { proto: "gripper_state", type: "u8", ros: "gripper_state" }
+      - { proto: "error_code", type: "u16", ros: "error_code" }

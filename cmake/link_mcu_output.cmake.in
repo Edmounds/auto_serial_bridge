@@ -1,0 +1,16 @@
+# This is a convenience link only. Never replace real source files or directories.
+set(mcu_link "@CMAKE_CURRENT_SOURCE_DIR@/mcu_output")
+if(EXISTS "${mcu_link}" AND NOT IS_SYMLINK "${mcu_link}")
+  message(WARNING "Skipping mcu_output link: ${mcu_link} is not a symlink")
+else()
+  file(RELATIVE_PATH mcu_target "@CMAKE_CURRENT_SOURCE_DIR@"
+    "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/@PROJECT_NAME@/mcu_output")
+  execute_process(
+    COMMAND "@CMAKE_COMMAND@" -E create_symlink "${mcu_target}" "${mcu_link}"
+    RESULT_VARIABLE link_result
+    ERROR_VARIABLE link_error
+  )
+  if(NOT link_result EQUAL 0)
+    message(WARNING "Could not create ${mcu_link}: ${link_error}")
+  endif()
+endif()
